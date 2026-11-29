@@ -1,7 +1,9 @@
 name: Build macOS client (encrypted)
 
 # 手动触发。生成的 App 含官方程序，只以 AES-256 加密 7z（文件名也加密）上传，
-# 密码来自仓库 Secret ZIP_PASSWORD；产物保留 1 天，下载后请在 Actions 页面删除。
+# 密码来自仓库 Secret ZIP_PASSWORD。每种芯片一个 7z，上传到 Cloudflare R2 桶
+# prokbot-dl 的随机路径（日志里已屏蔽，桶的生命周期规则 1 天后自动删除）；
+# 同时作为 GitHub 产物保留 1 天备用。
 on:
   workflow_dispatch:
     inputs:
@@ -13,6 +15,10 @@ on:
 
 permissions:
   contents: read
+
+env:
+  R2_BUCKET: prokbot-dl
+  R2_PUBLIC_BASE: https://pub-e951ba57b3f94f0c9c392e6d16f60638.r2.dev
 
 concurrency:
   group: mac-client
@@ -76,16 +82,39 @@ jobs:
           if command -v 7zz >/dev/null; then Z=7zz
           elif command -v 7z >/dev/null; then Z=7z
           else brew install sevenzip >/dev/null; Z=7zz; fi
+          mkdir -p "$RUNNER_TEMP/enc"
           cd "$RUNNER_TEMP/out"
-          "$Z" a -t7z -mhe=on -mx=1 -p"$ZIP_PASSWORD" "$RUNNER_TEMP/mac-client.7z" GrokBot-macos-*.zip >/dev/null
-          rm -f GrokBot-macos-*.zip
-          "$Z" t -p"$ZIP_PASSWORD" "$RUNNER_TEMP/mac-client.7z" >/dev/null
-          ls -la "$RUNNER_TEMP/mac-client.7z"
+          for f in GrokBot-macos-*.zip; do
+            a="${f%.zip}"
+            "$Z" a -t7z -mhe=on -mx=1 -p"$ZIP_PASSWORD" "$RUNNER_TEMP/enc/$a.7z" "$f" >/dev/null
+            "$Z" t -p"$ZIP_PASSWORD" "$RUNNER_TEMP/enc/$a.7z" >/dev/null
+            rm -f "$f"
+          done
+          ls -la "$RUNNER_TEMP/enc"
+
+      - name: Upload to Cloudflare R2
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          token="$(openssl rand -hex 16)"
+          echo "::add-mask::$token"
+          for f in "$RUNNER_TEMP"/enc/*.7z; do
+            name="$(basename "$f")"
+            npx --yes wrangler@4 r2 object put "$R2_BUCKET/$token/$name" --file "$f" \
+              --content-type application/x-7z-compressed --remote >/dev/null 2>&1 \
+              || { echo "::error::上传 $name 到 R2 失败"; exit 1; }
+            code="$(curl -s -o /dev/null -w '%{http_code}' -I "$R2_PUBLIC_BASE/$token/$name")"
+            [ "$code" = 200 ] || { echo "::error::$name 公开地址返回 $code"; exit 1; }
+            echo "uploaded $name ($(stat -f%z "$f") bytes)"
+          done
+          echo "已上传到 R2 随机路径（地址不写入公开日志，1 天后自动删除）" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
           name: mac-client-encrypted
-          path: ${{ runner.temp }}/mac-client.7z
+          path: ${{ runner.temp }}/enc/*.7z
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
