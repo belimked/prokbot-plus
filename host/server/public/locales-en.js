@@ -1,4 +1,12 @@
 export default {
+  // Device usage (belimked fork)
+  '设备用量': 'Device usage', '统计范围': 'Date range', '今天': 'Today', '最近 7 天': 'Last 7 days',
+  '最近 30 天': 'Last 30 days', '平台': 'Platform', '请求数': 'Requests',
+  '输入': 'Input', '缓存命中': 'Cached', '输出': 'Output', '合计': 'Total',
+  '按 Bot / 模型细分': 'Break down by Bot and model', '暂无设备用量': 'No device usage yet',
+  '从已配对设备发送消息后，这里会按设备统计 Token。': 'Token usage appears here per device after a paired device sends a message.',
+  '无法读取设备用量': 'Unable to load device usage', '无 Bot': 'No Bot',
+  '自动任务/未归属': 'Automated / unattributed',
   '需要执行节点': 'Execution node required', '配置执行节点': 'Set up a node', '配置节点': 'Set up node',
   '分机部署需要连接独立的执行电脑，Bot 才能开始聊天。': 'Connect the separate execution computer before starting a chat in a split deployment.',
   '通知偏好': 'Notification preferences',

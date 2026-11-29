@@ -4,6 +4,10 @@
 
 Versions start at ProkBot Plus 1.0.0; upstream ProkBot releases are listed at the end. Full notes for each version are in its [release](https://github.com/ferretgeek/prokbot-plus/releases) and the commit history.
 
+## 未发布 / Unreleased（belimked fork）
+
+- **按设备统计用量 / Usage by device**（belimked fork 改动）：用量记录增加可选的 `agentId`（对话、摘要、任务分类必带，自动审查在原版传入时带上）；已配对设备发送消息（`/api/sendPrompt` 与 iOS App Intent）时，管理服务在 `usage-attribution/` 记下设备与 Bot（不含消息内容）。设备页新增「设备用量」，按今天 / 7 天 / 30 天显示各设备的请求数与 Token，可按 Bot 和模型展开；每条用量归给同一 Bot 6 小时内最近一次发送的设备，测试归「测试」，其余归「自动任务/未归属」。接口 `GET /admin/api/usage/devices`。Usage rows gain an optional `agentId`; the admin service records which paired device sent to which Bot (never the message), and the Devices page shows usage per device for today / 7 / 30 days, broken down by Bot and model. Each row goes to the latest device that sent to the same Bot within 6 hours.
+
 ## ProkBot Plus 1.19.1 (2026-11-28)
 
 自动审查不再因为模型慢而直接报错，并更正 1.19.0 的说明。只有 Host 需要更新；各客户端与 1.19.0 相同。Auto-review no longer fails outright when the model is slow, and the 1.19.0 notes are corrected. Only the Host needs updating; every client is the same as 1.19.0.

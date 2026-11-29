@@ -27,7 +27,7 @@ function single(calls, name, truncated) {
   catch { throw new ReviewOutputError('Auto-review model returned invalid JSON'); }
 }
 
-async function classifyWithChat(config, library, tool, content, signal, fetchImpl, state) {
+async function classifyWithChat(config, library, tool, content, signal, fetchImpl, state, agentId) {
   let forced = !state.autoToolChoice;
   const { http } = await postWithFallback({ fetchImpl, url: chatEndpoint(config.baseUrl), apiKey: config.apiKey, signal, state,
     headers: { 'content-type': 'application/json', authorization: `Bearer ${config.apiKey}` },
@@ -41,12 +41,12 @@ async function classifyWithChat(config, library, tool, content, signal, fetchImp
         tool_choice: forced ? { type: 'function', function: { name: tool.function.name } } : 'auto' };
     } });
   const reply = await http.json();
-  await recordUsage(config.usageDirectory, { raw: reply.usage, model: reply.model ?? config.model, kind: 'review', requestId: reply.id });
+  await recordUsage(config.usageDirectory, { raw: reply.usage, model: reply.model ?? config.model, kind: 'review', requestId: reply.id, agentId });
   const calls = (reply.choices?.[0]?.message?.tool_calls ?? []).map(call => ({ name: call.function?.name, arguments: call.function?.arguments }));
   return { id: reply.id, decision: single(calls, tool.function.name, reply.choices?.[0]?.finish_reason === 'length') };
 }
 
-async function classifyWithResponses(config, library, tool, content, signal, fetchImpl, state) {
+async function classifyWithResponses(config, library, tool, content, signal, fetchImpl, state, agentId) {
   let forced = !state.autoToolChoice;
   const efforts = config.policy?.models?.find(entry => entry.id === config.model)?.efforts, effort = reviewEffort(config);
   const { http } = await postWithFallback({ fetchImpl, url: responsesEndpoint(config.baseUrl), apiKey: config.apiKey, signal, state,
@@ -60,13 +60,13 @@ async function classifyWithResponses(config, library, tool, content, signal, fet
       tools: [{ type: 'function', name: tool.function.name, description: tool.function.description ?? '', parameters: tool.function.parameters, strict: false }],
       parallel_tool_calls: false, tool_choice: forced ? { type: 'function', name: tool.function.name } : 'auto' }) });
   const reply = await http.json();
-  await recordUsage(config.usageDirectory, { raw: responsesUsage(reply.usage), model: reply.model ?? config.model, kind: 'review', requestId: reply.id });
+  await recordUsage(config.usageDirectory, { raw: responsesUsage(reply.usage), model: reply.model ?? config.model, kind: 'review', requestId: reply.id, agentId });
   const calls = (reply.output ?? []).filter(item => item.type === 'function_call');
   return { id: reply.id, decision: single(calls, tool.function.name, reply.status === 'incomplete') };
 }
 
 /** Messages API classification. Forced tool choice is unavailable on current Claude models. */
-async function classifyWithAnthropic(config, library, tool, content, signal, fetchImpl, state) {
+async function classifyWithAnthropic(config, library, tool, content, signal, fetchImpl, state, agentId) {
   const { http } = await postWithFallback({ fetchImpl, url: anthropicEndpoint(config.baseUrl), apiKey: config.apiKey, signal, state,
     headers: body => anthropicHeaders(config.apiKey, { body }), optional: ['fallbacks', 'thinking.display', 'output_config'],
     build: () => ({ model: config.model, ...anthropicOptions(config.model, { effort: reviewEffort(config) ?? 'low', maxTokens: OUTPUT_LIMIT }),
@@ -74,7 +74,7 @@ async function classifyWithAnthropic(config, library, tool, content, signal, fet
       messages: [{ role: 'user', content }], tool_choice: { type: 'auto', disable_parallel_tool_use: true },
       tools: [{ name: tool.function.name, description: tool.function.description ?? '', input_schema: tool.function.parameters }] }) });
   const reply = await http.json();
-  await recordUsage(config.usageDirectory, { raw: anthropicUsage(reply.usage), model: reply.model ?? config.model, kind: 'review', requestId: reply.id });
+  await recordUsage(config.usageDirectory, { raw: anthropicUsage(reply.usage), model: reply.model ?? config.model, kind: 'review', requestId: reply.id, agentId });
   const calls = (reply.content ?? []).filter(block => block.type === 'tool_use').map(block => ({ name: block.name, arguments: block.input }));
   return { id: reply.id, decision: single(calls, tool.function.name, reply.stop_reason === 'max_tokens') };
 }
@@ -133,11 +133,12 @@ export function createLocalClassifier(config, library,
       const deadline = AbortSignal.timeout(decisionDeadlineMs);
       const signal = ctx?.signal ? AbortSignal.any([ctx.signal, deadline]) : deadline;
       const classify = CLASSIFIERS[config.apiFormat] ?? classifyWithChat;
+      const agentId = [args?.agentId, ctx?.agentId].find(value => typeof value === 'string' && value.length > 0);
       let replyId, decision;
       // A malformed answer is retried once; service errors and cancellation are not.
       for (let attempt = 1; ; attempt++) {
         try {
-          ({ id: replyId, decision } = await classify(config, library, tool, content, signal, fetchImpl, state));
+          ({ id: replyId, decision } = await classify(config, library, tool, content, signal, fetchImpl, state, agentId));
           validate(decision, schema);
           break;
         } catch (error) {

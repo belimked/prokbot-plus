@@ -84,3 +84,17 @@
 .file-picker { display: inline-flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; }
 .row > .file-picker { flex: 0 1 300px; }
 .file-name { overflow: hidden; color: var(--sand-text-tertiary); font: var(--text-body2); text-overflow: ellipsis; white-space: nowrap; }
+
+/* Device usage (belimked fork) */
+.usage-card { overflow-x: auto; }
+.usage-table { width: 100%; border-collapse: collapse; font: var(--text-body2); font-variant-numeric: tabular-nums; }
+.usage-table th { padding: 10px 14px 6px; color: var(--sand-text-tertiary); font: var(--text-label); text-align: left; white-space: nowrap; }
+.usage-table td { padding: 10px 14px; border-top: var(--hairline) solid var(--sand-border-tertiary-translucent); color: var(--sand-text-secondary); white-space: nowrap; }
+.usage-table td.usage-device { color: var(--sand-text-primary); }
+.usage-device .badge { margin-left: 8px; vertical-align: 1px; }
+.usage-table th:nth-child(n+3), .usage-table td:nth-child(n+3) { text-align: right; }
+.usage-number { color: var(--sand-text-primary); }
+.usage-toggle { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: var(--weight-medium); text-align: left; cursor: pointer; }
+.usage-toggle::after { content: ""; display: inline-block; width: 16px; height: 16px; margin-left: 4px; vertical-align: -3px; background: var(--sand-chevron) center / 16px no-repeat; transform: rotate(-90deg); transition: transform var(--duration-fast) ease-out; }
+.usage-toggle[aria-expanded="true"]::after { transform: none; }
+.usage-detail > td { padding: 0 0 8px; background: var(--sand-bg-secondary); }

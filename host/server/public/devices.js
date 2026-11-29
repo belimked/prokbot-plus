@@ -20,6 +20,7 @@ export function createDevices(context) {
       <div class="row"><span class="row-copy"><span id="pairing-value" class="pairing-value" data-private></span><span id="pairing-expiry" class="row-hint"></span></span><button id="copy-key" class="btn" type="button">复制</button></div>
     </div></section>
     <section class="section"><div class="section-head"><h2 class="section-title">已配对设备</h2><span id="device-badge" class="badge">0 台</span></div><div id="device-list" class="card"></div></section>
+    <section class="section"><div class="section-head"><h2 class="section-title">设备用量</h2><div class="section-actions"><select id="device-usage-range" aria-label="统计范围"><option value="today">今天</option><option value="7d">最近 7 天</option><option value="30d">最近 30 天</option></select></div></div><div id="device-usage" class="card usage-card"></div></section>
     <section class="section"><div class="section-head"><h2 class="section-title">测试通知</h2></div><div class="card">
       <label class="row"><span class="row-copy"><span class="row-title">目标会话</span><span class="row-hint">打开通知后进入此会话</span></span><select id="device-test-agent"></select></label>
       <div class="row"><span class="row-copy"><span class="row-title">在线通知</span><span class="row-hint">发送给已连接的客户端</span></span><button id="test-notification" class="btn" type="button" disabled>发送测试</button></div>
@@ -30,6 +31,56 @@ export function createDevices(context) {
   const push = createPushEditor(context), notifications = createNotifications(context);
   let devices = [], agents = [], pairingKey = '', pairingId = '', pairingExpires = 0;
   const operations = new Set();
+  const number = new Intl.NumberFormat();
+  let usageData = null, usageRequest = 0;
+  const usageColumns = ['requests', 'input', 'cached', 'output', 'total'];
+  const usageName = row => row.kind === 'test' ? t('测试') : row.kind === 'unattributed' ? t('自动任务/未归属') : row.deviceName || row.deviceId;
+  const usageCells = (tr, row) => { for (const key of usageColumns) tr.append(node('td', 'usage-number', number.format(row[key] ?? 0))); };
+  function renderDeviceUsage() {
+    const container = $('#device-usage');
+    if (!usageData) return;
+    if (!usageData.devices.length) return container.replaceChildren(empty(t('暂无设备用量'), t('从已配对设备发送消息后，这里会按设备统计 Token。')));
+    const table = node('table', 'usage-table'), head = node('tr'), body = node('tbody');
+    for (const label of ['设备', '平台', '请求数', '输入', '缓存命中', '输出', '合计']) head.append(node('th', '', t(label)));
+    table.createTHead().append(head); table.append(body);
+    usageData.devices.forEach((row, index) => {
+      const tr = node('tr'), name = node('td', 'usage-device'), toggle = node('button', 'usage-toggle', usageName(row));
+      const detail = node('tr', 'usage-detail'), cell = node('td');
+      toggle.type = 'button'; toggle.setAttribute('aria-expanded', 'false'); toggle.setAttribute('aria-controls', `device-usage-detail-${index}`);
+      toggle.title = t('按 Bot / 模型细分');
+      name.append(toggle);
+      if (row.revoked) name.append(badge(t('已撤销')));
+      tr.append(name, node('td', '', row.platform ? t(kinds[row.platform] ?? row.platform) : '—'));
+      usageCells(tr, row);
+      detail.id = `device-usage-detail-${index}`; detail.hidden = true; cell.colSpan = 7;
+      const parts = node('table', 'usage-table usage-breakdown'), partsHead = node('tr'), partsBody = node('tbody');
+      for (const label of ['Bot', '模型', '请求数', '输入', '缓存命中', '输出', '合计']) partsHead.append(node('th', '', t(label)));
+      parts.createTHead().append(partsHead); parts.append(partsBody);
+      for (const part of row.breakdown) {
+        const line = node('tr'), bot = agents.find(agent => agent.id === part.agentId);
+        line.append(node('td', '', part.agentId ? bot?.name || part.agentId : t('无 Bot')), node('td', '', part.model || '—'));
+        usageCells(line, part); partsBody.append(line);
+      }
+      cell.append(parts); detail.append(cell);
+      toggle.addEventListener('click', () => {
+        detail.hidden = !detail.hidden; toggle.setAttribute('aria-expanded', String(!detail.hidden));
+      });
+      body.append(tr, detail);
+    });
+    container.replaceChildren(table);
+  }
+  async function loadDeviceUsage() {
+    const request = ++usageRequest, range = $('#device-usage-range').value;
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    try {
+      const data = await api(`/admin/api/usage/devices?range=${encodeURIComponent(range)}&timeZone=${encodeURIComponent(timeZone)}`);
+      if (request !== usageRequest) return;
+      usageData = data; renderDeviceUsage();
+    } catch (error) {
+      if (request === usageRequest) { usageData = null; $('#device-usage').replaceChildren(empty(t('无法读取设备用量'), error.message)); }
+    }
+  }
+  $('#device-usage-range').addEventListener('change', loadDeviceUsage);
   const renameDialog = node('dialog', 'dialog');
   renameDialog.id = 'device-name-dialog';
   renameDialog.setAttribute('aria-labelledby', 'device-name-title');
@@ -136,10 +187,10 @@ export function createDevices(context) {
     if (pairingKey && Date.now() >= pairingExpires) { $('#pairing-expiry').textContent = t('配对码已过期'); $('#copy-key').disabled = true; }
   }, 1000);
   return {
-    async load() { await Promise.all([notifications.load(), push.load()]); },
+    async load() { await Promise.all([notifications.load(), push.load(), loadDeviceUsage()]); },
     status(state, active) {
       devices = state.devices; agents = state.host.agents;
-      render();
+      render(); renderDeviceUsage();
       if (pairingId && Date.now() < pairingExpires && !state.pairingKeys?.some(key => key.id === pairingId)) {
         $('#pairing-expiry').textContent = t('配对码已使用'); $('#copy-key').disabled = true;
       }
@@ -147,7 +198,8 @@ export function createDevices(context) {
       if (active) notifications.loadEvents().catch(() => {});
     },
     reset() {
-      devices = []; agents = []; pairingKey = ''; pairingId = ''; pairingExpires = 0;
+      devices = []; agents = []; pairingKey = ''; pairingId = ''; pairingExpires = 0; usageData = null; usageRequest++;
+      $('#device-usage').replaceChildren();
       $('#pairing-panel').hidden = true; push.reset();
     },
   };

@@ -41,6 +41,7 @@ import { mobileCompatRpc, mobileCompatRpcMethods } from './mobile-rpc-compat.mjs
 import { adminExtensions } from './admin-extensions.mjs';
 import { recentRouting } from '../runtime/routing-log.mjs';
 import { todayUsage } from "../runtime/usage-ledger.mjs";
+import { DEVICE_USAGE_RANGES, deviceUsage, recordDeviceSend, validTimeZone } from '../runtime/usage-devices.mjs';
 import { Profile } from "./profile.mjs";
 import { Library, validateAgentId } from "./library.mjs";
 import { deleteAgentsWithLibrary } from "./host-api.mjs";
@@ -206,6 +207,11 @@ export async function createSelfHostServer(options = {}) {
     try { new Intl.DateTimeFormat('en', { timeZone }).format(); }
     catch { throw new HttpError(400, 'Invalid time zone'); }
     return todayUsage(join(dataDir, 'usage'), timeZone);
+  };
+  // Usage attribution by device (belimked fork); a failed write never affects sending.
+  const attributeSend = (found, agentId, at) => {
+    void recordDeviceSend(dataDir, found, agentId, at)
+      .catch(error => console.warn(`[usage] device attribution failed: ${error.message}`));
   };
   const sockets = new Set();
   function device(request) {
@@ -439,6 +445,13 @@ export async function createSelfHostServer(options = {}) {
       return sendJson(response, 200, { items: await recentRouting(join(dataDir, 'routing')) });
     if (method === "GET" && path === "/admin/api/model")
       return sendJson(response, 200, await models.publicConfig());
+    if (method === 'GET' && path === '/admin/api/usage/devices') {
+      const params = new URL(request.url, origin).searchParams;
+      const range = params.get('range') || 'today', timeZone = params.get('timeZone') || process.env.TZ || 'UTC';
+      check(Object.hasOwn(DEVICE_USAGE_RANGES, range), 400, 'Invalid range');
+      check(validTimeZone(timeZone), 400, 'Invalid time zone');
+      return sendJson(response, 200, await deviceUsage(dataDir, { range, timeZone, device: id => auth.device(id) }));
+    }
     if (method === "GET" && path === "/admin/api/usage")
       return sendJson(response, 200, await usage(new URL(request.url, origin).searchParams.get('timeZone') || process.env.TZ || 'UTC'));
     if (method === "PUT" && path === "/admin/api/model")
@@ -681,8 +694,11 @@ export async function createSelfHostServer(options = {}) {
       const found = device(request), intentMethod = path.slice('/local/app-intents/'.length);
       check(request.method === 'POST' && mobileAppIntentMethods.has(intentMethod), 404, 'App Intent method not found');
       limiter.check(`app-intents:${found.id}`, 120);
-      return sendJson(response, 200, await mobileAppIntentRpc(internalHostClient(hostUrl, internalToken), intentMethod,
-        await jsonBody(request, 512 * 1024, { allowEmpty: true })));
+      const input = await jsonBody(request, 512 * 1024, { allowEmpty: true }), sentAt = new Date();
+      const result = await mobileAppIntentRpc(internalHostClient(hostUrl, internalToken), intentMethod, input);
+      // Timestamped before dispatch so the turn's first model call is never earlier than the send.
+      if (intentMethod === 'SendGrokBotUserMessage' && result?.dispatched) attributeSend(found, input.agentId, sentAt);
+      return sendJson(response, 200, result);
     }
     if (path.startsWith("/local/mobile-rpc/")) {
       const found = device(request), method = path.slice("/local/mobile-rpc/".length);
@@ -844,7 +860,13 @@ export async function createSelfHostServer(options = {}) {
           internalToken,
           library,
         });
+      const sentAt = new Date();
       return proxyHttp(request, response, {
+        // The body still streams to the Host unchanged; a copy is read only for the Bot ID.
+        ...(path === '/api/sendPrompt' ? { onRequestBody: body => {
+          let input; try { input = body && JSON.parse(body.toString('utf8')); } catch { return; }
+          attributeSend(found, input?.agentId, sentAt);
+        } } : {}),
         target: hostUrl,
         path: `${path}${url.search}`,
         token: internalToken,

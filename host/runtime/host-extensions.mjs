@@ -79,7 +79,7 @@ export function createInference(config, library, services, { fetchImpl, sessionF
             selectRequest: createModelRouter(routerConfig, { agentId, onDecision: decision => console.info('[model-router]', JSON.stringify(decision)) }),
             onFallback: event => recordRouting(config.routingDirectory, { kind: 'model-fallback', status: 'fallback', agentId,
               session: options?.isSummarizationSession ? 'summary' : 'chat', ...event }),
-            onUsage: usage => recordUsage(config.usageDirectory, { ...usage, kind: options?.isSummarizationSession ? 'summary' : 'chat' }),
+            onUsage: usage => recordUsage(config.usageDirectory, { ...usage, agentId, kind: options?.isSummarizationSession ? 'summary' : 'chat' }),
             fetchImpl: observeModelFetch(modelFetch, options),
             mapError: createHarnessModelErrorMapper(library) });
         })(),

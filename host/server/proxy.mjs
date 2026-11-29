@@ -131,7 +131,8 @@ export const DEFAULT_UPSTREAM_HEADERS_TIMEOUT_MS = 120_000;
 export function proxyHttp(
   request,
   response,
-  { target, path, token, rewrite, ticketCookie, transformHtml, headersTimeoutMs = DEFAULT_UPSTREAM_HEADERS_TIMEOUT_MS },
+  { target, path, token, rewrite, ticketCookie, transformHtml, headersTimeoutMs = DEFAULT_UPSTREAM_HEADERS_TIMEOUT_MS,
+    onRequestBody, requestBodyLimit = 1024 * 1024 },
 ) {
   const transport = target.protocol === "https:" ? https : http;
   const upstream = transport.request(target, {
@@ -214,7 +215,30 @@ export function proxyHttp(
       );
     }
   });
+  if (onRequestBody) observeRequestBody(request, requestBodyLimit, onRequestBody);
   request.pipe(upstream);
+}
+/**
+ * Copy up to `limit` bytes of the request body while it streams to the upstream unchanged.
+ * The callback receives the body, or null when it was larger than the limit or aborted;
+ * its errors never affect the proxied request.
+ */
+function observeRequestBody(request, limit, callback) {
+  const chunks = [];
+  let size = 0, overflow = false, done = false;
+  const finish = (value) => {
+    if (done) return;
+    done = true;
+    Promise.resolve().then(() => callback(value)).catch(() => {});
+  };
+  request.on("data", (chunk) => {
+    if (overflow) return;
+    size += chunk.length;
+    if (size > limit) { overflow = true; chunks.length = 0; } else chunks.push(chunk);
+  });
+  request.once("end", () => finish(overflow ? null : Buffer.concat(chunks, size)));
+  request.once("error", () => finish(null));
+  request.once("close", () => finish(null));
 }
 export function proxyWebSocket(request, socket, head, { target, path, token }) {
   const transport = target.protocol === "https:" ? https : http;
